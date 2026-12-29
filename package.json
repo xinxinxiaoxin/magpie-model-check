@@ -1,0 +1,28 @@
+{
+  "name": "magpie-model-check",
+  "version": "0.1.0",
+  "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/xinxinxiaoxin/magpie-model-check.git" },
+  "description": "在喜鹊中按供应商批量执行 Codex 模型测活，支持停用的供应商和自定义等待时间。",
+  "type": "module",
+  "main": "./page.mjs",
+  "exports": "./page.mjs",
+  "files": ["page.mjs", "checks.mjs", "ui", "bin", "probe", "README.md"],
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "magpie": {
+    "name": "模型测活",
+    "icon": "ui/icon.svg",
+    "summary": {
+      "zh": "以 Codex 身份批量测活自定义 API 供应商，支持已停用的供应商和自定义超时。适用于 Windows x64。",
+      "en": "Batch-test custom API providers as Codex, including disabled providers, with a configurable timeout. For Windows x64."
+    },
+    "page": {
+      "title": "模型测活",
+      "file": "ui/launch.html",
+      "icon": "ui/icon.svg",
+      "service": { "port": 38436, "option": "pagePort" }
+    },
+    "options": { "pagePort": 38436 }
+  }
+}

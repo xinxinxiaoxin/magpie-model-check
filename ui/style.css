@@ -1,0 +1,110 @@
+:root {
+  color-scheme: light dark;
+  --bg: var(--magpie-bg, light-dark(#f7f8fa,#19191e));
+  --fg: var(--magpie-fg, light-dark(#20242b,#edeef4));
+  --card: var(--magpie-card, light-dark(white,#222329));
+  --line: var(--magpie-line, light-dark(#dedfe5,#393a43));
+  --muted: color-mix(in srgb, var(--magpie-muted, light-dark(#6e7380,#a6a8b5)) 89%, var(--fg));
+  --tint: color-mix(in srgb, var(--fg) 4%, var(--card));
+  --accent: var(--magpie-accent, light-dark(#4b53cb,#a3abff));
+  --ok: var(--magpie-green, light-dark(#137454,#53d6a7));
+  --bad: var(--magpie-red, light-dark(#b3353f,#ff949f));
+  --warn: var(--magpie-amber, light-dark(#965508,#eab767));
+  font: 14px/1.5 var(--magpie-font, 'Segoe UI Variable Text', 'Microsoft YaHei UI', system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  background: var(--bg);
+  accent-color: var(--accent);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, p { margin: 0 }
+main { margin: auto; max-width: 1060px; padding: 24px clamp(14px, 3vw, 34px) }
+header, .tools, .actions, .search-tools, .selection, .selection label, .provider, button, .tabs, .duration, #summary { display: flex; align-items: center; gap: 8px }
+header, .tools { justify-content: space-between; flex-wrap: wrap; gap: 14px }
+h1 { font-size: 23px; font-weight: 650; letter-spacing: -.3px }
+p, .selection, small, .heading, .protocol, #summary { color: var(--muted); font-size: 13px }
+header p { margin-top: 4px }
+input, button, select { font: inherit; color: var(--fg); margin: 0; min-width: 0 }
+button, select, input:not([type=checkbox]), .duration { background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 34px; padding: 6px 10px }
+button, select, input[type=checkbox], label[for], .selection label { cursor: pointer }
+button { white-space: nowrap; justify-content: center; font-weight: 550; gap: 6px }
+button:not(:disabled):hover { background: var(--tint); border-color: var(--muted) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+:disabled { cursor: default; opacity: .53 }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.primary, #stop { min-width: 115px; border-color: transparent }
+.primary { background: var(--accent); color: light-dark(white,#171727) }
+.primary:not(:disabled):hover { background: color-mix(in srgb,var(--accent),var(--fg) 14%); border-color: transparent }
+#stop, #error { background: color-mix(in srgb,var(--bad) 10%,var(--card)); color: var(--bad) }
+#error { margin-top: 14px; padding: 9px 12px; border-radius: 8px }
+.settings { display: grid; grid-template-columns: minmax(160px,1fr) 100px 126px; gap: 14px; margin: 22px 0 }
+.settings label { display: grid; min-width: 0; gap: 6px; font-size: 13px; font-weight: 550 }
+.settings input, .settings select { font-size: 14px; width: 100%; font-weight: 400 }
+.duration { gap: 4px; font-weight: 400; color: var(--muted) }
+.duration input#seconds { min-height: 0; padding: 0; border: 0; background: transparent }
+#progress { margin-bottom: 18px }
+#summary { flex-wrap: wrap; gap: 6px 16px }
+#summary strong { color: var(--fg); font-weight: 600; overflow-wrap: anywhere }
+progress { height: 4px; margin-top: 9px; display: block; width: 100%; border: none; border-radius: 6px; overflow: hidden }
+progress::-webkit-progress-bar { background: var(--line) }
+progress::-webkit-progress-value { background: var(--accent) }
+.tabs { border-radius: 9px; padding: 3px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); gap: 1px }
+.tabs button { font-size: 13px; min-height: 29px; border: 0; background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 6px }
+.tabs button[aria-pressed=true] { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px #0001 }
+.tabs span { font-size: 12px; font-weight: 450; color: var(--muted) }
+.search { position: relative; min-width: 0 }
+.search svg { position: absolute; top: 50%; transform: translateY(-50%); left: 10px; color: var(--muted) }
+.search #query { padding-left: 32px; width: 170px; max-width: 100% }
+.search-tools { font-size: 13px }
+.selection { flex-wrap: wrap; min-height: 46px }
+.selection label { margin-right: auto }
+button.link { min-height: 26px; border: 0; color: var(--accent); font-size: 13px; background: transparent; padding: 3px 5px }
+button.link:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 10%, transparent) }
+input[type=checkbox] { width: 15px; height: 15px }
+.table { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: clip }
+.row { display: grid; grid-template-columns: 16px minmax(125px,1.45fr) minmax(84px,.65fr) minmax(110px,1fr) 65px 45px; align-items: center; column-gap: 12px; padding: 10px 16px; min-height: 53px }
+.heading { min-height: 38px; font-size: 12px; background: var(--tint) }
+.item { border-top: 1px solid color-mix(in srgb, var(--line) 72%,var(--card)) }
+.item:has(.pick:checked) { background: color-mix(in srgb,var(--accent) 4%,var(--card)) }
+.item:hover { background: var(--tint) }
+.provider { font-weight: 550; flex-wrap: wrap; gap: 4px 6px; overflow-wrap: anywhere }
+.provider small { padding: 1px 5px; border-radius: 4px; font-size: 11px; background: color-mix(in srgb,var(--fg) 7%,transparent); font-weight: 450 }
+.missing, [data-state=timeout] { color: var(--warn) }
+.outcome { font-size: 13px; color: var(--muted); overflow-wrap: anywhere }
+.state { display: inline-flex; align-items: center; gap: 7px }
+.state::before { content: ''; background: currentColor; width: 7px; height: 7px; flex: none; border-radius: 50% }
+[data-state=untested] .state::before { opacity: .4 }
+[data-state=ok] { color: var(--ok) }
+[data-state=failed] { color: var(--bad) }
+[data-state=running] { color: var(--accent) }
+[data-state=running] .state::before { animation: pulse 1s ease-in-out infinite alternate }
+@keyframes pulse { to { opacity: .35 } }
+.detail { font-size: 12px; display: block }
+.right, .time { text-align: right }
+.time { white-space: nowrap; font-size: 13px }
+.one { justify-self: end; margin-right: -5px }
+#empty { padding: 44px 12px; text-align: center }
+.hint { padding: 12px 2px; font-size: 12px }
+@media (max-width: 690px) {
+  .tools { gap: 10px }
+  .search-tools, .search { flex: 1 1 auto }
+  .search #query { width: 100% }
+  .row { column-gap: 8px; padding-inline: 10px; grid-template-columns: 16px minmax(95px,1.4fr) 72px minmax(80px,1fr) 54px 36px }
+  .protocol, .time { font-size: 12px }
+}
+@media (max-width: 520px) {
+  main { padding: 16px 12px }
+  header { align-items: start }
+  .actions { width: 100%; justify-content: end }
+  .actions button:last-of-type, .primary { flex: 1 }
+  .settings { grid-template-columns: 1fr 1fr; gap: 10px; margin: 15px 0 }
+  .model { grid-column: 1 / -1 }
+  .row { grid-template-columns: 16px minmax(0,1fr) minmax(75px,.85fr) 36px }
+  .heading span:nth-child(3), .heading .time { display: none }
+  .item .pick, .item .one { grid-row: 1 / 3 }
+  .item .one { grid-column: 4 }
+  .protocol, .item .time { grid-row: 2; text-align: left; color: var(--muted) }
+  .selection { padding: 9px 0; gap: 4px }
+  .selection label { min-width: 100% }
+}
