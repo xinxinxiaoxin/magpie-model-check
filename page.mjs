@@ -1,77 +1,69 @@
-import { createServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { createChecks } from './checks.mjs'
-
-const asset = name => readFileSync(new URL('./ui/' + name, import.meta.url), 'utf8')
+const asset = name => Bun.file(new URL('./ui/' + name, import.meta.url))
+const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 
 function serve(directory, port) {
-  const token = randomUUID()
-  const files = new Map([
-    ['/', ['text/html', asset('index.html').replace('__TOKEN__', token)]],
-    ['/app.js', ['text/javascript', asset('app.js')]],
-    ['/style.css', ['text/css', asset('style.css')]],
-  ])
-  const checks = createChecks(directory)
-  const server = createServer(async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    const json = (status, data) => {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify(data))
-    }
-    const { host, origin } = req.headers
-    if (host !== '127.0.0.1:' + port || (origin && origin !== 'null' && origin !== 'http://' + host)) return json(403, {})
-    if (req.method === 'GET' && files.has(req.url)) {
-      const [type, body] = files.get(req.url)
-      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' })
-      return res.end(body)
-    }
-    if (origin === 'null') res.setHeader('Access-Control-Allow-Origin', 'null')
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Headers': 'content-type,x-model-check',
-        'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Max-Age': '600',
-      })
-      return res.end()
-    }
-    if (req.headers['x-model-check'] !== token) return json(403, { error: '请重新打开模型测活页' })
-    try {
-      if (req.method === 'GET' && req.url === '/api/load') return json(200, await checks.load())
-      if (req.method === 'GET' && req.url === '/api/state') return json(200, checks.state())
-      if (req.method === 'POST' && req.url === '/api/stop') return json(200, checks.stop())
-      if (req.method === 'POST' && req.url === '/api/start') {
-        let raw = ''
-        req.setEncoding('utf8')
-        for await (const chunk of req) {
-          raw += chunk
-          if (raw.length > 65536) return json(413, { error: '选择的供应商过多' })
-        }
-        return json(200, await checks.start(JSON.parse(raw)))
+  const token = crypto.randomUUID()
+  const host = '127.0.0.1:' + port
+  let service
+  return Bun.serve({
+    hostname: '127.0.0.1', port, maxRequestBodySize: 65536, idleTimeout: 20,
+    async fetch(req, server) {
+      const origin = req.headers.get('origin')
+      if (req.headers.get('host') !== host || (origin && origin !== 'null' && origin !== 'http://' + host)) {
+        return new Response(null, { status: 403 })
       }
-      return json(404, {})
-    } catch (error) {
-      return json(400, { error: error.message })
-    }
+      const path = new URL(req.url).pathname
+      if (req.method === 'GET') {
+        if (path === '/') {
+          const html = await asset('index.html').text()
+          return new Response(html.replace('__TOKEN__', token), { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } })
+        }
+        if (path === '/app.js' || path === '/style.css') return new Response(asset(path.slice(1)), { headers })
+      }
+      const cors = origin === 'null' ? { ...headers, 'Access-Control-Allow-Origin': 'null' } : headers
+      if (req.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: {
+          ...cors, 'Access-Control-Allow-Headers': 'content-type,x-model-check',
+          'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Max-Age': '600',
+        } })
+      }
+      const json = (data, status = 200) => Response.json(data, { status, headers: cors })
+      if (req.headers.get('x-model-check') !== token) return json({ error: '请重新打开模型测活页' }, 403)
+      try {
+        service ??= import('./checks.mjs').then(({ createChecks }) => createChecks(directory))
+        const checks = await service
+        if (req.method === 'GET' && path === '/api/load') return json(await checks.load())
+        if (req.method === 'GET' && path === '/api/state') {
+          if (req.headers.get('accept') !== 'application/x-ndjson') return json(checks.state())
+          server.timeout(req, 0)
+          return new Response(checks.stream(), { headers: { ...cors, 'Content-Type': 'application/x-ndjson', 'X-Accel-Buffering': 'no' } })
+        }
+        if (req.method === 'POST') {
+          if (path === '/api/stop') return json(checks.stop())
+          if (path === '/api/start') return json(await checks.start(await req.json()))
+        }
+        return json({}, 404)
+      } catch (error) {
+        return json({ error: error.message }, 400)
+      }
+    },
   })
-  server.once('close', checks.stop)
-  return server.listen(port, '127.0.0.1')
 }
 
 let listener
 export default {
   id: 'magpie-model-check',
-  async server({ directory }, options = {}) {
-    const port = options.pagePort || 38436
+  async server({ directory }, { pagePort = 38436 } = {}) {
     function open() {
-      if (listener?.listening) return
-      listener = serve(directory, port)
-      listener.unref()
-      listener.on('error', error => {
-        // During a reload the outgoing host can still hold the port briefly.
+      if (listener) return
+      try {
+        listener = serve(directory, Number(pagePort) || 38436)
+        listener.unref()
+      } catch (error) {
+        // A previous host can still own the port during a plugin reload.
         if (error.code === 'EADDRINUSE') setTimeout(open, 1500).unref()
         else console.warn('模型测活页面启动失败', error.code)
-      })
+      }
     }
     open()
     return {}

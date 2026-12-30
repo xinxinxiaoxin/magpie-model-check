@@ -1,15 +1,9 @@
-import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { catalog, listProviders, readConfig, summary } from './providers.mjs'
+import { check } from './probe.mjs'
 
-const binary = fileURLToPath(new URL('./bin/model-check.exe', import.meta.url))
-const execute = promisify(execFile)
-const defaults = { model: 'gpt-6.3-astra', seconds: 60, concurrency: 1, ids: [] }
-
-function settings(input) {
-  const { model, seconds, concurrency, ids } = input
+function settings({ model, seconds, concurrency, ids }) {
   if (typeof model !== 'string' || !model.trim() || /[\x00-\x1f]/.test(model) || Buffer.byteLength(model) > 256) {
     throw Error('请填写有效的模型 ID')
   }
@@ -22,118 +16,134 @@ function settings(input) {
 export function createChecks(directory) {
   const folder = join(directory, 'model-check')
   const file = join(folder, 'preferences.json')
-  const env = { ...process.env, XDG_CONFIG_HOME: dirname(directory) }
-  // The plugin host moves the inherited proxy variables under MAGPIE_* for Bun.
-  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
-    if (env['MAGPIE_' + name]) env[name] = env['MAGPIE_' + name]
-  }
-  let saved = defaults
-  if (existsSync(file)) {
-    try { saved = settings(JSON.parse(readFileSync(file, 'utf8'))) } catch { saved = defaults }
-  }
+  let saved
   let job = null
-  let controller = null
-  let starting = false
+  let controller
+  const listeners = new Set()
 
-  async function invoke(args, timeout, signal) {
-    const { stdout } = await execute(binary, args, {
-      env, windowsHide: true, timeout, signal, maxBuffer: 8 * 1024 * 1024,
+  function changed() {
+    for (const notify of listeners) notify()
+  }
+
+  // A page opened mid-batch gets the latest snapshot before subsequent changes.
+  function stream() {
+    let output
+    function notify() {
+      output.enqueue(Buffer.from(JSON.stringify(job) + '\n'))
+      if (!job?.running) {
+        listeners.delete(notify)
+        output.close()
+      }
+    }
+    return new ReadableStream({
+      start(controller) {
+        output = controller
+        listeners.add(notify)
+        notify()
+      },
+      cancel() { listeners.delete(notify) },
     })
-    return JSON.parse(stdout)
   }
 
-  async function providers() {
-    try {
-      return await invoke(['list'], 10000)
-    } catch {
-      if (!existsSync(binary)) throw Error('缺少 bin/model-check.exe，请使用完整的 Windows 插件目录')
-      throw Error('读取喜鹊供应商失败，请检查本地配置或刷新重试')
+  async function load() {
+    if (!saved) {
+      try { saved = settings(JSON.parse(await readFile(file, 'utf8'))) }
+      catch { saved = { model: 'gpt-6.3-astra', seconds: 60, concurrency: 1, ids: [] } }
     }
-  }
-
-  async function worker(batch, signal) {
-    while (!signal.aborted) {
-      const row = batch.rows.find(item => item.state === 'queued')
-      if (!row) return
-      row.state = 'running'
-      row.started = Date.now()
-      try {
-        const result = await invoke(['check', row.id, batch.model, String(batch.seconds)], (batch.seconds + 8) * 1000, signal)
-        Object.assign(row, result)
-      } catch {
-        if (!signal.aborted) {
-          row.state = 'failed'
-          row.detail = '本地测活程序执行失败'
-        }
-      }
-      if (signal.aborted) {
-        row.state = 'cancelled'
-        row.ms = Date.now() - row.started
-        delete row.detail
-      }
-    }
+    const all = await listProviders(directory)
+    const providers = await Promise.all(all.map(async p => {
+      const models = (await catalog(directory, p.id)).map(m => m.ID)
+      const ids = new Set([...(p.models || []), ...(models.length ? models : p.pickedFrom || [])])
+      return { ...summary(p), models: [...ids].sort() }
+    }))
+    return { providers, saved, job }
   }
 
   async function start(input) {
-    if (controller || starting) throw Error('已有测活任务在运行')
+    if (controller) throw Error('已有测活任务在运行')
     const retry = input.retryOf != null
-    if (retry && (!job || input.retryOf !== job.started || !job.rows.some(row => row.id === input.id))) {
+    const index = retry && job?.rows.findIndex(row => row.id === input.id)
+    if (retry && (!job || input.retryOf !== job.started || index < 0)) {
       throw Error('测活批次已变化，请刷新后重试')
     }
     const config = retry ? { ...job, ids: [input.id] } : settings(input)
-    if (!config.ids.length) throw Error('请先勾选供应商')
-    starting = true
+    const ids = new Set(config.ids)
+    if (!ids.size) throw Error('请先勾选供应商')
+    controller = new AbortController()
+    const { signal } = controller
     try {
-      const all = await providers()
-      // A cached model list is only a hint. The supplier answers the actual test.
-      const rows = all.filter(p => config.ids.includes(p.id) && !p.blocked)
-        .map(({ id, name, off, protocol }) => ({ id, name, off, protocol, state: 'queued' }))
-      if (rows.length !== config.ids.length) throw Error('供应商配置已变化，请刷新后重新选择')
-      if (!retry && !input.single) {
+      const [all, prefs, shape] = await Promise.all([
+        listProviders(directory), readConfig(directory, 'settings'),
+        readConfig(directory, 'client-shapes').catch(() => ({})),
+      ])
+      const selected = all.filter(p => ids.has(p.id) && !p.blocked)
+      if (selected.length !== ids.size) throw Error('供应商配置已变化，请刷新后重新选择')
+      const preferences = !retry && !input.single && JSON.stringify(config)
+      if (preferences && JSON.stringify(saved) !== preferences) {
         try {
-          mkdirSync(folder, { recursive: true })
-          writeFileSync(file + '.tmp', JSON.stringify(config))
-          renameSync(file + '.tmp', file)
+          await mkdir(folder, { recursive: true })
+          await writeFile(file + '.tmp', preferences)
+          await rename(file + '.tmp', file)
         } catch {
           throw Error('保存测活选择失败，请检查喜鹊配置目录')
         }
         saved = config
       }
-      if (retry) {
-        job.rows = job.rows.map(row => row.id === input.id ? rows[0] : row)
-      } else {
-        job = {
-          model: config.model, seconds: config.seconds, concurrency: config.concurrency,
-          started: Date.now(), rows,
+      signal.throwIfAborted()
+      const rows = selected.map(p => ({ ...summary(p), state: 'queued' }))
+      if (retry) job.rows[index] = rows[0]
+      else job = { model: config.model, seconds: config.seconds, concurrency: config.concurrency, started: Date.now(), rows }
+      job.running = true
+      const queue = rows.entries()
+      const context = { directory, prefs, shape, signal, model: config.model, seconds: config.seconds }
+      let remaining = rows.length
+      async function worker() {
+        for (const [index, row] of queue) {
+          if (signal.aborted) return
+          row.state = 'running'
+          row.started = Date.now()
+          changed()
+          let provider = selected[index]
+          let current = context
+          // Queued requests must observe edits to providers and per-model settings.
+          if (index >= config.concurrency) {
+            try {
+              const [fresh, prefs] = await Promise.all([listProviders(directory), readConfig(directory, 'settings')])
+              provider = fresh.find(p => p.id === row.id)
+              if (provider) Object.assign(row, summary(provider))
+              current = { ...context, prefs }
+            } catch {
+              provider = { blocked: '无法读取最新配置，请刷新后复测' }
+            }
+          }
+          if (signal.aborted) return
+          const result = await check(provider, current)
+          if (signal.aborted) return
+          Object.assign(row, result)
+          remaining--
         }
+        if (remaining) changed()
       }
-      const batch = job
-      batch.running = true
-      controller = new AbortController()
-      const { signal } = controller
-      const count = Math.min(config.concurrency, rows.length)
-      Promise.all(Array.from({ length: count }, () => worker(batch, signal))).finally(() => {
-        batch.running = false
+      Promise.all(Array.from({ length: Math.min(rows.length, config.concurrency) }, worker)).finally(() => {
+        job.running = false
         controller = null
+        changed()
       })
-      return batch
-    } finally {
-      starting = false
+      return job
+    } catch (error) {
+      controller = null
+      throw error
     }
   }
 
   function stop() {
-    if (controller) {
-      for (const row of job.rows) {
-        if (row.state === 'queued') row.state = 'cancelled'
-      }
-      controller.abort()
+    controller?.abort()
+    for (const row of job?.rows || []) {
+      if (row.state === 'running') row.ms = Date.now() - row.started
+      if (row.state === 'queued' || row.state === 'running') row.state = 'cancelled'
     }
     return job
   }
 
-  return {
-    async load() { return { providers: await providers(), saved, job } },
-    state: () => job, start, stop,
-  }
+  return { load, state: () => job, stream, start, stop }
 }

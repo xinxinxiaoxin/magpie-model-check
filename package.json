@@ -1,13 +1,13 @@
 {
   "name": "magpie-model-check",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "repository": { "type": "git", "url": "git+https://github.com/xinxinxiaoxin/magpie-model-check.git" },
   "description": "按 Codex 配置批量测活，支持停用或没有模型列表的 API 供应商，独立查看响应耗时和错误信息。",
   "type": "module",
   "main": "./page.mjs",
   "exports": "./page.mjs",
-  "files": ["page.mjs", "checks.mjs", "ui", "bin", "probe", "README.md"],
+  "files": ["page.mjs", "checks.mjs", "providers.mjs", "probe.mjs", "ui", "MAGPIE-LICENSE.txt", "README.md"],
   "os": ["win32"],
   "cpu": ["x64"],
   "magpie": {
