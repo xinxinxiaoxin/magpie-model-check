@@ -11,10 +11,10 @@
 <body>
   <main>
     <header>
-      <div>
-        <h1>模型测活</h1>
-        <p>以 Codex 身份测试，协议跟随喜鹊的供应商配置。</p>
-      </div>
+      <nav aria-label="模型测活">
+        <button id="choose" aria-pressed="true" aria-controls="selectionPage">选择供应商</button>
+        <button id="showResults" aria-pressed="false" aria-controls="resultsPage" disabled>测活结果<span id="total"></span></button>
+      </nav>
       <div class="actions">
         <button id="refresh" title="重新读取本机供应商和模型列表">
           <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15.5-5L21 9m0-6v6h-6m6 4a9 9 0 0 1-15.5 5L3 15m0 6v-6h6"/></svg>刷新
@@ -26,62 +26,94 @@
       </div>
     </header>
     <div role="alert" id="error" hidden></div>
-    <section class="settings" aria-label="测活设置">
-      <label class="model">测试模型
-        <input id="model" list="models" maxlength="256" autocomplete="off" spellcheck="false" value="gpt-6.3-astra" placeholder="选择或输入模型 ID" required>
-        <datalist id="models"></datalist>
-      </label>
-      <label>等待上限
-        <span class="duration"><input type="number" id="seconds" min="5" max="180" value="60" required> 秒</span>
-      </label>
-      <label>同时测活
-        <select id="concurrency"><option value="1">逐家测试</option><option value="2">2 家</option><option value="3">3 家</option></select>
-      </label>
-    </section>
-    <section id="progress" hidden aria-label="本轮结果">
-      <div id="summary" aria-live="polite"></div>
-      <progress id="meter" value="0" max="1"></progress>
-    </section>
-    <section class="tools" aria-label="筛选供应商">
-      <div class="tabs" id="status">
-        <button data-tab="all" aria-pressed="true">全部 <span></span></button>
-        <button data-tab="on" aria-pressed="false">已启用 <span></span></button>
-        <button data-tab="off" aria-pressed="false">已停用 <span></span></button>
-      </div>
-      <div class="search-tools">
-        <select id="result" aria-label="按结果筛选">
-          <option value="all">全部结果</option><option value="ok">可用</option><option value="failed">失败</option><option value="timeout">超时</option><option value="untested">未测</option>
-          <option value="cancelled">已停止</option><option value="skipped">已跳过</option>
-        </select>
+    <div id="selectionPage">
+      <section class="settings" aria-label="测活设置">
+        <label class="model">测试模型
+          <input id="model" list="models" maxlength="256" autocomplete="off" spellcheck="false" value="gpt-6.3-astra" placeholder="选择或输入模型 ID" required>
+          <datalist id="models"></datalist>
+        </label>
+        <label>等待上限
+          <span class="duration"><input type="number" id="seconds" min="5" max="180" value="60" required> 秒</span>
+        </label>
+        <label>同时测活
+          <select id="concurrency"><option value="1">逐家测试</option><option value="2">2 家</option><option value="3">3 家</option></select>
+        </label>
+      </section>
+      <section class="tools" aria-label="筛选供应商">
+        <div class="tabs" id="status">
+          <button data-tab="all" aria-pressed="true">全部 <span></span></button>
+          <button data-tab="on" aria-pressed="false">已启用 <span></span></button>
+          <button data-tab="off" aria-pressed="false">已停用 <span></span></button>
+        </div>
         <label class="search">
           <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <input id="query" type="search" placeholder="搜索供应商" aria-label="搜索供应商">
         </label>
+      </section>
+      <div class="selection">
+        <p>以 Codex 身份直测，无需先获取模型列表。</p>
+        <span id="selected"></span>
+        <button id="clear" class="link">清空全部</button>
       </div>
+      <div class="table choices">
+        <div class="row heading">
+          <input id="all" type="checkbox" aria-label="全选当前列表" title="全选当前列表">
+          <label for="all">供应商</label><span>协议</span><span>本地模型列表</span><span class="right">操作</span>
+        </div>
+        <div id="rows"></div>
+        <p id="empty">正在读取供应商…</p>
+      </div>
+      <p class="hint">一键测活只测试当前列表中勾选的供应商，并记住本次选择。测试已停用的供应商会直接发送请求，保留停用状态。</p>
+    </div>
+    <section id="resultsPage" hidden aria-label="测活结果">
+      <div class="batch">
+        <strong id="testedModel"></strong>
+        <span id="batchInfo"></span>
+      </div>
+      <div id="progress">
+        <div id="summary" aria-live="polite"></div>
+        <progress id="meter" value="0" max="1" aria-label="测活进度"></progress>
+      </div>
+      <div class="tools">
+        <div class="tabs" id="result" aria-label="按结果筛选">
+          <button data-result="all" aria-pressed="true">全部 <span></span></button>
+          <button data-result="ok" aria-pressed="false">可用 <span></span></button>
+          <button data-result="failed" aria-pressed="false">失败 <span></span></button>
+          <button data-result="timeout" aria-pressed="false">超时 <span></span></button>
+          <button data-result="other" aria-pressed="false" hidden>停止或跳过 <span></span></button>
+        </div>
+        <select id="sort" aria-label="结果排序">
+          <option value="fastest">响应最快优先</option>
+          <option value="original">供应商原顺序</option>
+        </select>
+      </div>
+      <div class="table results">
+        <div class="row heading">
+          <span>供应商</span><span>结果</span><span class="time">响应耗时</span><span>协议</span><span>返回信息</span><span class="right">操作</span>
+        </div>
+        <div id="resultRows"></div>
+        <p id="noResults" hidden>本轮暂无符合条件的结果</p>
+      </div>
+      <p class="hint">从单家开始测试计时，到喜鹊判定收到回复、报错或超时为止。排队时间不计入耗时。</p>
     </section>
-    <div class="selection">
-      <label><input type="checkbox" id="listedOnly" checked>仅显示已收录该模型的供应商</label>
-      <span id="selected"></span>
-      <button id="clear" class="link">清空全部</button>
-    </div>
-    <div class="table">
-      <div class="row heading">
-        <input id="all" type="checkbox" aria-label="全选当前列表" title="全选当前列表">
-        <label for="all">供应商</label><span>协议</span><span>测活结果</span><span class="time">耗时</span><span class="right">操作</span>
-      </div>
-      <div id="rows"></div>
-      <p id="empty">正在读取供应商…</p>
-    </div>
-    <p class="hint">一键测活只测试当前列表中勾选的供应商，并记住本次选择。测试已停用的供应商会直接发送请求，保留停用状态。</p>
   </main>
   <template id="item">
     <div class="row item">
       <input type="checkbox" class="pick">
-      <label class="provider"><span class="name"></span><small class="off">已停用</small><small class="missing">未收录</small></label>
+      <label class="provider"><span class="name"></span><small class="off">已停用</small></label>
       <span class="protocol"></span>
-      <div class="outcome"><span class="state"></span><small class="detail"></small></div>
-      <span class="time"></span>
+      <span class="catalog"></span>
       <button class="one link">测活</button>
+    </div>
+  </template>
+  <template id="resultItem">
+    <div class="row item">
+      <div class="provider"><span class="name"></span><small class="off">已停用</small></div>
+      <span class="state"></span>
+      <span class="time"></span>
+      <span class="protocol"></span>
+      <div class="outcome"><span class="detail"></span><small class="message"></small></div>
+      <button class="one link">复测</button>
     </div>
   </template>
 </body>

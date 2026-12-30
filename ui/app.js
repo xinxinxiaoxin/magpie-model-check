@@ -3,10 +3,10 @@ const token = document.querySelector('meta[name="page-token"]').content
 const model = byId('model')
 const seconds = byId('seconds')
 const concurrency = byId('concurrency')
-const listedOnly = byId('listedOnly')
 const tabs = [...document.querySelectorAll('[data-tab]')]
+const filters = [...document.querySelectorAll('[data-result]')]
 const states = {
-  untested: '未测', queued: '排队中', running: '测活中', ok: '可用',
+  queued: '排队中', running: '测活中', ok: '可用',
   failed: '失败', timeout: '超时', cancelled: '已停止', skipped: '已跳过',
 }
 const protocols = { responses: 'Responses', chat: 'Chat', anthropic: 'Messages', gemini: 'Gemini' }
@@ -14,12 +14,13 @@ const picked = new Set()
 let providers = []
 let visibleIds = []
 let tab = 'all'
+let filter = 'all'
+let viewingResults = false
 let job = null
 let pending = ''
 let ready = false
 let timer
 let requestId = 0
-const results = new Map()
 
 const theme = new URLSearchParams(location.hash.slice(1)).get('theme')
 if (theme) {
@@ -50,14 +51,20 @@ function showError(message) {
   byId('error').hidden = !message
 }
 
-function makeRow(provider, index) {
-  const row = byId('item').content.firstElementChild.cloneNode(true)
-  const pick = row.querySelector('.pick')
-  pick.id = 'pick-' + index
-  row.querySelector('.provider').htmlFor = pick.id
+function providerRow(template, provider) {
+  const row = byId(template).content.firstElementChild.cloneNode(true)
   row.querySelector('.name').textContent = provider.name || provider.id
   row.querySelector('.name').title = provider.id
   row.querySelector('.off').hidden = !provider.off
+  row.querySelector('.protocol').textContent = protocols[provider.protocol] || '—'
+  return row
+}
+
+function makeRow(provider, index) {
+  const row = providerRow('item', provider)
+  const pick = row.querySelector('.pick')
+  pick.id = 'pick-' + index
+  row.querySelector('.provider').htmlFor = pick.id
   pick.onchange = () => {
     if (pick.checked) picked.add(provider.id)
     else picked.delete(provider.id)
@@ -67,50 +74,66 @@ function makeRow(provider, index) {
   return { ...provider, row, pick }
 }
 
-function progress(batch) {
-  if (pending === 'start') {
-    byId('progress').hidden = false
-    byId('summary').textContent = '正在核对供应商配置…'
-    byId('meter').removeAttribute('value')
-    return
-  }
-  byId('progress').hidden = !batch
-  if (!batch) return
-  const counts = {}
-  for (const { state } of batch.rows) counts[state] = (counts[state] || 0) + 1
-  const total = batch.rows.length
-  const done = total - (counts.running || 0) - (counts.queued || 0)
-  const title = document.createElement('strong')
-  title.textContent = (batch.running ? '测活中 ' : '本轮结束 ') + done + ' / ' + total
-  const summary = byId('summary')
-  summary.replaceChildren(title)
-  for (const state of ['ok', 'failed', 'timeout', 'cancelled', 'skipped']) {
-    if (!counts[state]) continue
-    const value = document.createElement('span')
-    value.dataset.state = state
-    value.textContent = states[state] + ' ' + counts[state]
-    summary.append(value)
-  }
-  byId('meter').max = total
-  byId('meter').value = done
+function duration(ms) {
+  if (ms == null) return '—'
+  if (ms < 10) return '< 0.01 秒'
+  return (ms / 1000).toFixed(2) + ' 秒'
 }
 
-function render() {
+function makeResult(check) {
+  const row = providerRow('resultItem', check)
+  row.dataset.state = check.state
+  row.querySelector('.state').textContent = states[check.state]
+  const ms = check.state === 'running' ? Date.now() - check.started : check.ms
+  row.querySelector('.time').textContent = duration(ms)
+  const status = check.status ? 'HTTP ' + check.status : ''
+  row.querySelector('.detail').textContent = [status, check.detail].filter(Boolean).join(' · ') || '—'
+  row.querySelector('.message').textContent = check.message || ''
+  const retry = row.querySelector('.one')
+  retry.disabled = !!pending || job.running
+  retry.onclick = () => update('start', { retryOf: job.started, id: check.id })
+  return row
+}
+
+function category(state) {
+  return state === 'cancelled' || state === 'skipped' ? 'other' : state
+}
+
+function fastestFirst(a, b) {
+  if (a.state === 'ok' && b.state === 'ok') return a.ms - b.ms
+  return Number(b.state === 'ok') - Number(a.state === 'ok')
+}
+
+function renderResults() {
+  const counts = { all: job.rows.length, running: 0, queued: 0, ok: 0, failed: 0, timeout: 0, other: 0 }
+  for (const row of job.rows) counts[category(row.state)]++
+  const done = counts.all - counts.running - counts.queued
+  const started = new Date(job.started).toLocaleTimeString('zh-CN', { hour12: false })
+  byId('testedModel').textContent = job.model
+  byId('batchInfo').textContent = 'Codex · ' + started + ' 开始 · 每家最多 ' + job.seconds + ' 秒'
+  byId('summary').textContent = (job.running ? '测活中 ' : '本轮结束 ') + done + ' / ' + counts.all
+  byId('meter').max = counts.all
+  byId('meter').value = done
+  for (const button of filters) {
+    const key = button.dataset.result
+    button.hidden = key === 'other' && !counts.other
+    button.setAttribute('aria-pressed', key === filter)
+    button.querySelector('span').textContent = counts[key]
+  }
+  const rows = job.rows.filter(row => filter === 'all' || category(row.state) === filter)
+  if (byId('sort').value === 'fastest') rows.sort(fastestFirst)
+  byId('resultRows').replaceChildren(...rows.map(makeResult))
+  byId('noResults').hidden = rows.length > 0
+}
+
+function renderChoices(locked) {
   const id = model.value.trim()
-  const batch = job?.model === id ? job : null
-  const locked = !!pending || !!job?.running
   const query = byId('query').value.trim().toLowerCase()
-  const result = byId('result').value
   const counts = { all: 0, on: 0, off: 0 }
   visibleIds = []
-  progress(batch)
   for (const p of providers) {
-    const check = batch && results.get(p.id)
-    const state = check?.state || (p.blocked ? 'skipped' : 'untested')
-    const listed = p.models?.includes(id)
     const status = p.off ? 'off' : 'on'
-    const matches = (!listedOnly.checked || listed) && (result === 'all' || state === result) &&
-      (p.name + ' ' + p.id).toLowerCase().includes(query)
+    const matches = (p.name + ' ' + p.id).toLowerCase().includes(query)
     if (matches) {
       counts.all++
       counts[status]++
@@ -121,14 +144,12 @@ function render() {
     if (!p.blocked) visibleIds.push(p.id)
     p.pick.checked = picked.has(p.id)
     p.pick.disabled = locked || !!p.blocked
-    row.querySelector('.missing').hidden = !id || listed
     row.querySelector('.one').disabled = locked || !!p.blocked || !id
-    row.querySelector('.protocol').textContent = protocols[check?.protocol || p.protocol] || '—'
-    row.querySelector('.outcome').dataset.state = state
-    row.querySelector('.state').textContent = states[state]
-    row.querySelector('.detail').textContent = check?.detail || p.blocked || ''
-    const ms = state === 'running' ? Date.now() - check.started : check?.ms
-    row.querySelector('.time').textContent = ms == null ? '—' : (Math.max(0, ms) / 1000).toFixed(1) + ' 秒'
+    const catalog = row.querySelector('.catalog')
+    if (p.blocked) catalog.textContent = p.blocked
+    else if (!id) catalog.textContent = '—'
+    else if (!p.models?.length) catalog.textContent = '列表为空，可直测'
+    else catalog.textContent = p.models.includes(id) ? '已收录' : '未收录，可直测'
   }
   for (const button of tabs) {
     button.setAttribute('aria-pressed', button.dataset.tab === tab)
@@ -138,8 +159,7 @@ function render() {
   empty.hidden = counts[tab] > 0
   if (!ready) empty.textContent = pending ? '正在读取供应商…' : '请刷新重试'
   else if (!providers.length) empty.textContent = '喜鹊中还没有自定义 API 供应商'
-  else if (!id) empty.textContent = '请选择或输入模型 ID'
-  else empty.textContent = listedOnly.checked ? '没有匹配的供应商，可取消「仅显示已收录该模型的供应商」或调整筛选' : '没有匹配的供应商，请调整筛选条件'
+  else empty.textContent = '没有匹配的供应商，请调整筛选条件'
 
   const count = visibleIds.filter(id => picked.has(id)).length
   const hidden = picked.size - count
@@ -150,23 +170,36 @@ function render() {
   byId('clear').disabled = locked || !picked.size
   byId('runLabel').textContent = count ? '一键测活（' + count + '）' : '一键测活'
   byId('start').disabled = locked || !count || !id
-  byId('start').hidden = !!job?.running
+  if (pending === 'start') byId('runLabel').textContent = '准备测活…'
+  byId('refresh').disabled = locked
+  for (const input of [model, seconds, concurrency]) input.disabled = locked
+}
+
+function render() {
+  const locked = !!pending || !!job?.running
+  byId('selectionPage').hidden = viewingResults
+  byId('resultsPage').hidden = !viewingResults
+  byId('choose').setAttribute('aria-pressed', !viewingResults)
+  byId('showResults').setAttribute('aria-pressed', viewingResults)
+  byId('showResults').disabled = !job
+  byId('total').textContent = job ? job.rows.length : ''
+  byId('refresh').hidden = viewingResults
+  byId('start').hidden = viewingResults || !!job?.running
   byId('stop').hidden = !job?.running
   byId('stop').disabled = !!pending
-  byId('refresh').disabled = locked
-  for (const input of [model, seconds, concurrency, listedOnly]) input.disabled = locked
+  if (viewingResults) renderResults()
+  else renderChoices(locked)
 }
 
 function loadProviders({ providers: list, saved }) {
   providers = list.map(makeRow)
   byId('rows').replaceChildren(...providers.map(p => p.row))
-  const models = new Set(providers.flatMap(p => p.models || []))
+  const models = new Set(['gpt-6.3-astra', ...providers.flatMap(p => p.models || [])])
   byId('models').replaceChildren(...[...models].sort().map(id => new Option(id, id)))
   if (!ready) {
     model.value = saved.model
     seconds.value = saved.seconds
     concurrency.value = saved.concurrency
-    listedOnly.checked = saved.listedOnly
     for (const id of saved.ids) picked.add(id)
   }
   const available = new Set(providers.filter(p => !p.blocked).map(p => p.id))
@@ -187,16 +220,12 @@ async function update(action, data) {
     const response = await api(action, data)
     if (current !== requestId) return
     if (action === 'load') loadProviders(response)
-    const next = action === 'load' ? response.job : response
-    if (job?.model !== next?.model || (action === 'start' && !data.single)) results.clear()
-    job = next
-    for (const row of job?.rows || []) results.set(row.id, row)
-    if (action === 'start') byId('result').value = 'all'
-    if (action === 'load' && job?.running) {
-      model.value = job.model
-      seconds.value = job.seconds
-      concurrency.value = job.concurrency
-      listedOnly.checked = job.listedOnly
+    job = action === 'load' ? response.job : response
+    if (!job) viewingResults = false
+    if (action === 'start' || (action === 'load' && job?.running)) {
+      viewingResults = true
+      filter = 'all'
+      window.scrollTo(0, 0)
     }
     showError('')
   } catch (error) {
@@ -215,7 +244,7 @@ function start(ids, single) {
   if (pending || job?.running || !seconds.reportValidity()) return
   update('start', {
     ids, single, model: model.value.trim(), seconds: seconds.valueAsNumber,
-    concurrency: Number(concurrency.value), listedOnly: listedOnly.checked,
+    concurrency: Number(concurrency.value),
   })
 }
 
@@ -225,13 +254,17 @@ for (const button of tabs) {
     render()
   }
 }
-model.oninput = () => {
-  byId('result').value = 'all'
-  render()
+for (const button of filters) {
+  button.onclick = () => {
+    filter = button.dataset.result
+    renderResults()
+  }
 }
+byId('choose').onclick = () => { viewingResults = false; render() }
+byId('showResults').onclick = () => { viewingResults = true; render() }
+byId('sort').onchange = renderResults
+model.oninput = render
 byId('query').oninput = render
-byId('result').onchange = render
-listedOnly.onchange = render
 byId('all').onchange = event => {
   for (const id of visibleIds) {
     if (event.target.checked) picked.add(id)

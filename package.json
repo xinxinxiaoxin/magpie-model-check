@@ -1,9 +1,9 @@
 {
   "name": "magpie-model-check",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "repository": { "type": "git", "url": "git+https://github.com/xinxinxiaoxin/magpie-model-check.git" },
-  "description": "在喜鹊中按供应商批量执行 Codex 模型测活，支持停用的供应商和自定义等待时间。",
+  "description": "按 Codex 配置批量测活，支持停用或没有模型列表的 API 供应商，独立查看响应耗时和错误信息。",
   "type": "module",
   "main": "./page.mjs",
   "exports": "./page.mjs",
